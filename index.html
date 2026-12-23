@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>وصلة</title>
+<style>
+body{margin:0;font:17px system-ui;background:#f2f6f5;color:#12302c}
+main{max-width:460px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px 90px;display:flex;flex-direction:column;gap:12px}
+input,button{font:inherit;min-height:50px;border-radius:14px;border:1px solid #c5d6d2;padding:0 14px}
+button{background:#0d6b5c;color:#fff;border:0;font-weight:700}
+.card{background:#fff;border-radius:14px;padding:12px}
+.me{align-self:flex-start;background:#cfeee6}
+#send{position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:#f2f6f5}
+#send input{flex:1}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>وصلة</h1>
+<section id="login" style="display:contents">
+<input id="name" placeholder="الاسم">
+<input id="pass" type="password" placeholder="كلمة السر (6 خانات أو أكثر)">
+<input id="age" inputmode="numeric" placeholder="العمر (للحساب الجديد)">
+<button id="in">دخول</button><button id="up">حساب جديد</button>
+</section>
+<section id="home" hidden style="display:contents">
+<button id="code">انسخ رمز الدعوة حقي</button>
+<input id="fr" placeholder="الصق رمز صاحبك"><button id="add">إرسال طلب صداقة</button>
+<div id="list" style="display:contents"></div>
+</section>
+<section id="chat" hidden style="display:contents">
+<button id="back">رجوع</button>
+<div id="msgs" style="display:flex;flex-direction:column;gap:8px"></div>
+<form id="send"><input id="txt" placeholder="اكتب رسالة" maxlength="1000"><button>إرسال</button></form>
+</section>
+</main>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getAuth,signInWithEmailAndPassword as signIn,createUserWithEmailAndPassword as signUp,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,collection,query,where,orderBy,onSnapshot,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+// الصق إعدادات مشروعك من Firebase هنا
+const config={apiKey:"AIzaSyAaqOS0AVHVXzvNMKG0PTvHSm9bcZ15Hqk",authDomain:"wasla-95e62.firebaseapp.com",projectId:"wasla-95e62",storageBucket:"wasla-95e62.firebasestorage.app",messagingSenderId:"311085846461",appId:"1:311085846461:web:443d4eb66cb4ca88ef0cd4"};
+
+const app=initializeApp(config),auth=getAuth(app),db=getFirestore(app);
+const $=i=>document.getElementById(i);
+const show=v=>['login','home','chat'].forEach(s=>$(s).hidden=s!==v);
+const mail=n=>'u'+[...new TextEncoder().encode(n.trim().toLowerCase())].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,60)+'@wasla.app';
+const fail=()=>alert('ما ضبطت. تأكد من البيانات والاتصال.');
+const el=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e};
+let me,myName,chatId,stop,stopList,creating;
+
+$('in').onclick=()=>signIn(auth,mail($('name').value),$('pass').value).catch(fail);
+$('up').onclick=async()=>{const name=$('name').value.trim(),age=+$('age').value;
+if(!name||!age)return alert('اكتب الاسم والعمر');
+try{creating=signUp(auth,mail(name),$('pass').value).then(c=>setDoc(doc(db,'users',c.user.uid),{name,age}));await creating;enter()}catch{fail()}};
+
+async function enter(){const u=auth.currentUser;const s=await getDoc(doc(db,'users',u.uid));if(!s.exists())return;
+me=u.uid;myName=s.data().name;show('home');stopList?.();
+stopList=onSnapshot(query(collection(db,'chats'),where('members','array-contains',me)),q=>{
+$('list').replaceChildren(...q.docs.map(d=>{const c=d.data(),other=c.names[c.members.find(m=>m!==me)];
+const wait=!c.ok,mine=c.from===me;
+const b=el('button',wait?(mine?other+' (ينتظر الموافقة)':'اقبل طلب '+other):other);
+b.onclick=()=>{if(!wait)open(d.id);else if(!mine&&confirm('تقبل '+other+'؟'))updateDoc(d.ref,{ok:true}).catch(fail)};return b}))})}
+onAuthStateChanged(auth,async u=>{if(u){await creating;enter()}else show('login')});
+
+$('code').onclick=()=>navigator.clipboard.writeText(me).then(()=>alert('انتسخ'));
+$('add').onclick=async()=>{const other=$('fr').value.trim();if(!other||other===me)return;
+try{const s=await getDoc(doc(db,'users',other));if(!s.exists())return alert('الرمز غلط');
+const members=[me,other].sort();
+await setDoc(doc(db,'chats',members.join('_')),{members,from:me,ok:false,names:{[me]:myName,[other]:s.data().name}});$('fr').value=''}catch{fail()}};
+
+function open(id){chatId=id;show('chat');stop?.();
+stop=onSnapshot(query(collection(db,'chats',id,'messages'),orderBy('at')),q=>{
+$('msgs').replaceChildren(...q.docs.map(d=>{const m=d.data();return el('div',m.text,'card'+(m.by===me?' me':''))}));scrollTo(0,1e9)})}
+$('back').onclick=()=>{stop?.();show('home')};
+$('send').onsubmit=e=>{e.preventDefault();const text=$('txt').value.trim();if(!text)return;$('txt').value='';
+addDoc(collection(db,'chats',chatId,'messages'),{text,by:me,at:serverTimestamp()}).catch(fail)};
+</script>
+</body>
+</html>
